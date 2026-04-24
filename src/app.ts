@@ -1,46 +1,49 @@
 import express, { Response } from 'express';
-import { Collection, Db, MongoClient } from 'mongodb';
+import { Db, MongoClient } from 'mongodb';
 
 import { Password } from './modules';
-import {
-	IBoard,
-	IExtendedRequest,
-	ITask,
-	IUser,
-	WorkflowCode,
-} from './interfaces';
+import { IExtendedRequest, WorkflowCode } from './interfaces';
+
+const { URI, PORT } = process.env!;
+if (!URI || !PORT) {
+	console.error('URI is not defined');
+	throw new Error('URI is not defined');
+}
 
 const app = express();
 app.use(express.json());
 
-const client = new MongoClient(process.env.URI!);
-const PORT = process.env.PORT!;
-
+let client: MongoClient;
 let db: Db;
-let users: Collection<IUser>;
-let tasks: Collection<ITask>;
-let boards: Collection<IBoard>;
 
 async function connect() {
 	try {
+		client = new MongoClient(URI!);
+
 		await client.connect();
 		console.log('Успішно підключено до MongoDB Atlas');
-		db = client.db('task-manager');
-		users = db!.collection('users');
-		tasks = db!.collection('tasks');
-		boards = db!.collection('boards');
 
-		app.listen(PORT, () => {
-			console.log(
-				`Server running at http://localhost:${PORT}/`,
-			);
-		});
+		return client;
 	} catch (error: any) {
 		console.log(`An error occured: ${error.message}`);
 	}
 }
 
-connect();
+connect()
+	.then((client) => {
+		if (client) db = client.db('task-manager');
+		app.listen(PORT, () => {
+			console.log(
+				`Server running at http://localhost:${PORT}/`,
+			);
+		});
+	})
+	.catch((error) => {
+		console.error(
+			`An error occured while stating server: ${error.message}`,
+		);
+	});
+
 app.get('/', (req: IExtendedRequest, res: Response) => {
 	res.json({ message: 'This is a home page!' });
 });
@@ -53,14 +56,17 @@ app.route('/collections').get(async (req: IExtendedRequest, res: Response) => {
 
 app.route('/users')
 	.get(async (req: IExtendedRequest, res: Response) => {
-		const foundUsers = await users.find().toArray();
+		const foundUsers = await db!
+			.collection('users')
+			.find()
+			.toArray();
 		res.json(foundUsers);
 	})
 	.post(async (req: IExtendedRequest, res: Response) => {
 		const { name, email, password } = req.body;
 		const hashedPassword = await Password.hash(password);
 
-		await users.insertOne({
+		await db!.collection('users').insertOne({
 			id: crypto.randomUUID(),
 			name,
 			email,
@@ -74,7 +80,9 @@ app.route('/users/:userId')
 	.get(async (req: IExtendedRequest, res: Response) => {
 		const { userId } = req.params as { userId: string };
 
-		const user = await users.findOne({ id: userId });
+		const user = await db!
+			.collection('users')
+			.findOne({ id: userId });
 		if (!user)
 			return res.status(404).json({
 				message: `User with ID ${userId} doesn't exist!`,
@@ -84,24 +92,29 @@ app.route('/users/:userId')
 	.delete(async (req: IExtendedRequest, res: Response) => {
 		const { userId } = req.params as { userId: string };
 
-		const user = await users.findOne({ id: userId });
+		const user = await db!
+			.collection('users')
+			.findOne({ id: userId });
 		if (!user)
 			return res.status(404).json({
 				message: `User with ID ${userId} doesn't exist!`,
 			});
-		await users.deleteOne({ id: userId });
+		await db!.collection('users').deleteOne({ id: userId });
 		res.status(200).json({ message: 'User deleted!' });
 	});
 
 app.route('/boards')
 	.get(async (req: IExtendedRequest, res: Response) => {
-		const foundBoards = await boards.find().toArray();
+		const foundBoards = await db!
+			.collection('boards')
+			.find()
+			.toArray();
 		res.json(foundBoards);
 	})
 	.post(async (req: IExtendedRequest, res: Response) => {
 		const { name, description } = req.body;
 		const { authorId } = req.query as { authorId: string };
-		await boards.insertOne({
+		await db!.collection('boards').insertOne({
 			id: crypto.randomUUID(),
 			name,
 			description,
@@ -114,7 +127,9 @@ app.route('/boards')
 app.route('/boards/:boardId')
 	.get(async (req: IExtendedRequest, res: Response) => {
 		const { boardId } = req.params as { boardId: string };
-		const board = await boards.findOne({ id: boardId });
+		const board = await db!
+			.collection('boards')
+			.findOne({ id: boardId });
 		if (!board)
 			return res.status(404).json({
 				message: `Board with ID ${boardId} doesn't exist!`,
@@ -125,29 +140,38 @@ app.route('/boards/:boardId')
 	.patch(async (req: IExtendedRequest, res: Response) => {
 		const { boardId } = req.params as { boardId: string };
 		const data = req.body;
-		const board = await boards.findOne({ id: boardId });
+		const board = await db!
+			.collection('boards')
+			.findOne({ id: boardId });
 		if (!board)
 			return res.status(404).json({
 				message: `Board with ID ${boardId} doesn't exist!`,
 			});
-		await boards.updateOne({ id: boardId }, { $set: data });
+		await db!
+			.collection('boards')
+			.updateOne({ id: boardId }, { $set: data });
 		res.status(200).json({ message: `Task ${boardId} updated!` });
 	})
 	.delete(async (req: IExtendedRequest, res: Response) => {
 		const { boardId } = req.params as { boardId: string };
 
-		const board = await boards.findOne({ id: boardId });
+		const board = await db!
+			.collection('boards')
+			.findOne({ id: boardId });
 		if (!board)
 			return res.status(404).json({
 				message: `Board with ID ${boardId} doesn't exist!`,
 			});
-		await boards.deleteOne({ id: boardId });
+		await db!.collection('boards').deleteOne({ id: boardId });
 		res.status(200).json({ message: 'Board deleted!' });
 	});
 
 app.route('/tasks')
 	.get(async (req: IExtendedRequest, res: Response) => {
-		const foundTasks = await tasks.find().toArray();
+		const foundTasks = await db!
+			.collection('tasks')
+			.find()
+			.toArray();
 		res.json(foundTasks);
 	})
 	.post(async (req: IExtendedRequest, res: Response) => {
@@ -156,7 +180,7 @@ app.route('/tasks')
 			authorId: string;
 			boardId: string;
 		};
-		await tasks.insertOne({
+		await db!.collection('tasks').insertOne({
 			id: crypto.randomUUID(),
 			title,
 			description,
@@ -170,7 +194,9 @@ app.route('/tasks')
 app.route('/tasks/:taskId')
 	.get(async (req: IExtendedRequest, res: Response) => {
 		const { taskId } = req.params as { taskId: string };
-		const task = await tasks.findOne({ id: taskId });
+		const task = await db!
+			.collection('tasks')
+			.findOne({ id: taskId });
 		if (!task)
 			return res.status(404).json({
 				message: `Task with ID ${taskId} doesn't exist!`,
@@ -181,22 +207,28 @@ app.route('/tasks/:taskId')
 	.patch(async (req: IExtendedRequest, res: Response) => {
 		const { taskId } = req.params as { taskId: string };
 		const data = req.body;
-		const task = await tasks.findOne({ id: taskId });
+		const task = await db!
+			.collection('tasks')
+			.findOne({ id: taskId });
 		if (!task)
 			return res.status(404).json({
 				message: `Task with ID ${taskId} doesn't exist!`,
 			});
-		await tasks.updateOne({ id: taskId }, { $set: data });
+		await db!
+			.collection('tasks')
+			.updateOne({ id: taskId }, { $set: data });
 		res.status(200).json({ message: `Task ${taskId} updated!` });
 	})
 	.delete(async (req: IExtendedRequest, res: Response) => {
 		const { taskId } = req.params as { taskId: string };
 
-		const task = await tasks.findOne({ id: taskId });
+		const task = await db!
+			.collection('tasks')
+			.findOne({ id: taskId });
 		if (!task)
 			return res.status(404).json({
 				message: `Task with ID ${taskId} doesn't exist!`,
 			});
-		await tasks.deleteOne({ id: taskId });
+		await db!.collection('tasks').deleteOne({ id: taskId });
 		res.status(200).json({ message: 'Task deleted!' });
 	});
